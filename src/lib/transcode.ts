@@ -123,6 +123,7 @@ async function encodeFrames(
   fps: number,
   bitrate: number,
   videoCodec: string,
+  bitrateMode: VideoEncoderBitrateMode,
   addVideoChunk: (chunk: EncodedVideoChunk, meta: EncodedVideoChunkMetadata) => void,
   audioEncoder: AudioEncoder | null,
 ): Promise<void> {
@@ -141,7 +142,7 @@ async function encodeFrames(
     width: outW,
     height: outH,
     bitrate,
-    bitrateMode: 'constant',
+    bitrateMode,
     framerate: fps,
   })
 
@@ -247,7 +248,7 @@ export async function transcodeVideo(
       await encodeFrames(
         video, canvas, ctx, crop, outW, outH,
         trimStart, trimDuration, fps, bitrate,
-        'vp09.00.41.08',
+        'vp09.00.41.08', 'constant',
         (chunk, meta) => muxer.addVideoChunk(chunk, meta),
         audioEncoder,
       )
@@ -281,7 +282,7 @@ export async function transcodeVideo(
       await encodeFrames(
         video, canvas, ctx, crop, outW, outH,
         trimStart, trimDuration, fps, bitrate,
-        'avc1.640034',
+        'avc1.42001f', 'variable',
         (chunk, meta) => muxer.addVideoChunk(chunk, meta),
         audioEncoder,
       )
