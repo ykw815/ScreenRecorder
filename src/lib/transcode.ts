@@ -278,11 +278,29 @@ export async function transcodeVideo(
         await audioTap.audioCtx.resume()
       }
 
+      // mp4-muxer's VP9 path requires meta.decoderConfig.colorSpace to build
+      // the vpcC box, but browsers don't emit decoderConfig for VP9 (it's
+      // self-describing). Inject a synthetic one on the first chunk.
+      let vp9ConfigInjected = false
+      const addMp4VideoChunk = (chunk: EncodedVideoChunk, meta: EncodedVideoChunkMetadata) => {
+        if (!vp9ConfigInjected && !meta.decoderConfig) {
+          vp9ConfigInjected = true
+          meta = {
+            ...meta,
+            decoderConfig: {
+              codec: 'vp09.00.41.08',
+              colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false },
+            },
+          }
+        }
+        muxer.addVideoChunk(chunk, meta)
+      }
+
       await encodeFrames(
         video, canvas, ctx, crop, outW, outH,
         trimStart, trimDuration, fps, bitrate,
         'vp09.00.41.08', 'constant',
-        (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        addMp4VideoChunk,
         audioEncoder,
       )
 
