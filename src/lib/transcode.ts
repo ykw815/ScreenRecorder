@@ -44,7 +44,6 @@ interface AudioTap {
 
 function createAudioTap(
   video: HTMLVideoElement,
-  format: OutputFormat,
   onChunk: (chunk: EncodedAudioChunk, meta: EncodedAudioChunkMetadata) => void,
   onError: (e: Error) => void,
 ): AudioTap {
@@ -56,7 +55,7 @@ function createAudioTap(
   })
 
   encoder.configure({
-    codec: format === 'mp4' ? 'mp4a.40.2' : 'opus',
+    codec: 'opus',
     sampleRate: 48000,
     numberOfChannels: 2,
     bitrate: 128_000,
@@ -124,7 +123,6 @@ async function encodeFrames(
   bitrate: number,
   videoCodec: string,
   bitrateMode: VideoEncoderBitrateMode,
-  isAvc: boolean,
   addVideoChunk: (chunk: EncodedVideoChunk, meta: EncodedVideoChunkMetadata) => void,
   audioEncoder: AudioEncoder | null,
 ): Promise<void> {
@@ -145,10 +143,6 @@ async function encodeFrames(
     bitrate,
     bitrateMode,
     framerate: fps,
-    // Force AVCC bitstream so Chrome outputs decoderConfig.description (SPS/PPS)
-    // which mp4-muxer needs to build the avcC box. Without this Chrome may
-    // default to Annex B and never produce decoderConfig at all.
-    ...(isAvc ? { avc: { format: 'avc' } } : {}),
   })
 
   // Seek to trim start before playing
@@ -242,7 +236,7 @@ export async function transcodeVideo(
 
       if (includeAudio) {
         audioTap = createAudioTap(
-          video, format,
+          video,
           (chunk, meta) => muxer.addAudioChunk(chunk, meta),
           (e) => { audioError = e },
         )
@@ -253,7 +247,7 @@ export async function transcodeVideo(
       await encodeFrames(
         video, canvas, ctx, crop, outW, outH,
         trimStart, trimDuration, fps, bitrate,
-        'vp09.00.41.08', 'constant', false,
+        'vp09.00.41.08', 'constant',
         (chunk, meta) => muxer.addVideoChunk(chunk, meta),
         audioEncoder,
       )
@@ -269,14 +263,14 @@ export async function transcodeVideo(
       const target = new Mp4Target()
       const muxer = new Mp4Muxer({
         target,
-        video: { codec: 'avc', width: outW, height: outH },
-        ...(includeAudio ? { audio: { codec: 'aac', numberOfChannels: 2, sampleRate: 48000 } } : {}),
+        video: { codec: 'vp09', width: outW, height: outH },
+        ...(includeAudio ? { audio: { codec: 'opus', numberOfChannels: 2, sampleRate: 48000 } } : {}),
         fastStart: 'in-memory',
       })
 
       if (includeAudio) {
         audioTap = createAudioTap(
-          video, format,
+          video,
           (chunk, meta) => muxer.addAudioChunk(chunk, meta),
           (e) => { audioError = e },
         )
@@ -287,7 +281,7 @@ export async function transcodeVideo(
       await encodeFrames(
         video, canvas, ctx, crop, outW, outH,
         trimStart, trimDuration, fps, bitrate,
-        'avc1.42001f', 'variable', true,
+        'vp09.00.41.08', 'constant',
         (chunk, meta) => muxer.addVideoChunk(chunk, meta),
         audioEncoder,
       )

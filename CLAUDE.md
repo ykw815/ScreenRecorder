@@ -14,6 +14,8 @@ All implementation tasks are tracked in `TASK.md` with checkboxes. Mark each tas
 
 **Stack:** Vite + React + Tailwind CSS v4 + shadcn/ui (base-nova style, @base-ui/react primitives) + Lucide Icons + webm-muxer + mp4-muxer
 
+**Browser targets:** Latest Chrome and latest Firefox. Both must work for all features.
+
 **Reference project:** `/home/ykw/StickerCreator` — project structure, Tailwind/shadcn setup, and the crop/trim/encode logic all originate there. Port patterns directly; do not deviate without reason.
 
 ## Commands
@@ -147,10 +149,11 @@ Frame capture loop uses `requestAnimationFrame` — same pattern as StickerCreat
 - Output MIME: `video/webm`
 
 **MP4 path:**
-- Video codec: `avc1.42003d` (H.264 Baseline level 6.1)
-- Muxer: `mp4-muxer` `ArrayBufferTarget`
-- Audio codec: `aac` (if audio enabled) — muxer audio codec `aac`
+- Video codec: `vp09.00.41.08` (VP9) — same encoder as WebM path
+- Muxer: `mp4-muxer` `ArrayBufferTarget` with `codec: 'vp09'`
+- Audio codec: `opus` (if audio enabled) — muxer audio codec `opus`
 - Output MIME: `video/mp4`
+- VP9-in-MP4 chosen over H.264 because Firefox's H.264 encoder (OpenH264) outputs Annex B bitstream without `decoderConfig.description`, which mp4-muxer requires to build the `avcC` box.
 
 #### Audio pipeline (when Include Audio is on)
 
@@ -160,8 +163,7 @@ The raw recording blob already contains a WebM audio/video stream. Audio is re-e
 2. `createMediaElementSource(videoElement)` — tap the hidden playback `<video>`.
 3. Connect to an `AudioWorkletNode` (or `ScriptProcessorNode` as fallback) that forwards raw PCM samples to an `AudioEncoder` instance.
 4. `AudioEncoder` config:
-   - WebM: `{ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 }`
-   - MP4: `{ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 }` (AAC-LC)
+   - Both WebM and MP4: `{ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 }`
 5. Encoded audio chunks → `muxer.addAudioChunk(chunk, meta)`.
 6. Audio and video encode concurrently during the frame loop.
 
@@ -210,7 +212,10 @@ src/
 
 ## Known Constraints / Design Decisions
 
+- **Browser targets** — latest Chrome and latest Firefox. Both must fully work. Firefox 130+ ships WebCodecs (`VideoEncoder`, `AudioEncoder`).
 - **No recording duration limit** — memory may eventually be exhausted on very long recordings. An explicit limit will be added once a reasonable threshold is determined through testing.
 - **Re-encode always** — the crop/trim step always re-encodes; there is no passthrough fast path.
-- **WebCodecs required** — Chrome 94+ / Edge 94+. Safari and Firefox are unsupported; show a clear inline error.
+- **WebCodecs required** — Chrome 94+ / Firefox 130+. Show a clear inline error if `typeof VideoEncoder === 'undefined'`.
+- **H.264 / Firefox** — Firefox's H.264 VideoEncoder (OpenH264) outputs Annex B bitstream without `decoderConfig.description`. mp4-muxer requires `decoderConfig` to build the `avcC` box, so H.264 MP4 fails in Firefox. Evaluated mp4box.js as well — same fundamental problem. **Decision: use VP9 codec for the MP4 path.** VP9 works in both Chrome and Firefox (proven by the WebM path) and mp4-muxer supports `codec: 'vp09'`.
+- **MP4 muxer** — using `mp4-muxer` with `codec: 'vp09'`. `mp4box` is installed but not used.
 - **Audio encoding complexity** — using the Web Audio API tap (`createMediaElementSource`) approach. Simpler than demuxing the raw WebM. Known risk: audio/video drift if the playback position is not perfectly in sync. Will switch to WebM demux + `AudioDecoder` approach only if drift is noticeable after testing. If `AudioWorklet` registration fails, fall back to `ScriptProcessorNode` with a deprecation note in console.
