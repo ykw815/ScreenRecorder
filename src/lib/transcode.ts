@@ -124,6 +124,7 @@ async function encodeFrames(
   bitrate: number,
   videoCodec: string,
   bitrateMode: VideoEncoderBitrateMode,
+  isAvc: boolean,
   addVideoChunk: (chunk: EncodedVideoChunk, meta: EncodedVideoChunkMetadata) => void,
   audioEncoder: AudioEncoder | null,
 ): Promise<void> {
@@ -144,6 +145,10 @@ async function encodeFrames(
     bitrate,
     bitrateMode,
     framerate: fps,
+    // Force AVCC bitstream so Chrome outputs decoderConfig.description (SPS/PPS)
+    // which mp4-muxer needs to build the avcC box. Without this Chrome may
+    // default to Annex B and never produce decoderConfig at all.
+    ...(isAvc ? { avc: { format: 'avc' } } : {}),
   })
 
   // Seek to trim start before playing
@@ -248,7 +253,7 @@ export async function transcodeVideo(
       await encodeFrames(
         video, canvas, ctx, crop, outW, outH,
         trimStart, trimDuration, fps, bitrate,
-        'vp09.00.41.08', 'constant',
+        'vp09.00.41.08', 'constant', false,
         (chunk, meta) => muxer.addVideoChunk(chunk, meta),
         audioEncoder,
       )
@@ -282,7 +287,7 @@ export async function transcodeVideo(
       await encodeFrames(
         video, canvas, ctx, crop, outW, outH,
         trimStart, trimDuration, fps, bitrate,
-        'avc1.42001f', 'variable',
+        'avc1.42001f', 'variable', true,
         (chunk, meta) => muxer.addVideoChunk(chunk, meta),
         audioEncoder,
       )
