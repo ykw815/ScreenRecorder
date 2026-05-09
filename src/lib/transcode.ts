@@ -263,7 +263,7 @@ export async function transcodeVideo(
       const target = new Mp4Target()
       const muxer = new Mp4Muxer({
         target,
-        video: { codec: 'vp09', width: outW, height: outH },
+        video: { codec: 'vp9', width: outW, height: outH },
         ...(includeAudio ? { audio: { codec: 'opus', numberOfChannels: 2, sampleRate: 48000 } } : {}),
         fastStart: 'in-memory',
       })
