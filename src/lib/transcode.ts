@@ -278,15 +278,15 @@ export async function transcodeVideo(
         await audioTap.audioCtx.resume()
       }
 
-      // mp4-muxer's VP9 path requires meta.decoderConfig.colorSpace to build
-      // the vpcC box, but browsers don't emit decoderConfig for VP9 (it's
-      // self-describing). Inject a synthetic one on the first chunk.
-      let vp9ConfigInjected = false
+      // mp4-muxer requires meta.decoderConfig.colorSpace on the first chunk to
+      // build the vpcC box, but browsers don't include colorSpace for VP9.
+      // Unconditionally inject on the first chunk; colorSpace is bt709 (sRGB).
+      let firstMp4Chunk = true
       const addMp4VideoChunk = (chunk: EncodedVideoChunk, meta: EncodedVideoChunkMetadata) => {
-        if (!vp9ConfigInjected && !meta.decoderConfig) {
-          vp9ConfigInjected = true
+        if (firstMp4Chunk) {
+          firstMp4Chunk = false
           meta = {
-            ...meta,
+            ...(meta ?? {}),
             decoderConfig: {
               codec: 'vp09.00.41.08',
               colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false },
