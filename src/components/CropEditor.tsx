@@ -139,7 +139,7 @@ export function CropEditor({ file, onCropChange, onTrimChange, initialCrop, init
 
   const dragRef = useRef<DragState | null>(null)
   const trimlineRef = useRef<HTMLDivElement>(null)
-  const trimDragRef = useRef<{ startX: number; origStart: number } | null>(null)
+  const trimDragRef = useRef<{ startX: number; origStart: number; origDuration: number; action: 'move' | 'left' | 'right' } | null>(null)
   const currentTrimRef = useRef({ start: 0, duration: 0 })
   const extractGenRef = useRef(0)
 
@@ -326,7 +326,15 @@ export function CropEditor({ file, onCropChange, onTrimChange, initialCrop, init
     const timeline = trimlineRef.current
     if (timeline) timeline.setPointerCapture(e.pointerId)
     videoRef.current?.pause()
-    trimDragRef.current = { startX: e.clientX, origStart: currentTrimRef.current.start }
+    trimDragRef.current = { startX: e.clientX, origStart: currentTrimRef.current.start, origDuration: currentTrimRef.current.duration, action: 'move' }
+  }
+
+  function handleTrimHandlePointerDown(e: React.PointerEvent<HTMLDivElement>, action: 'left' | 'right') {
+    e.stopPropagation()
+    const timeline = trimlineRef.current
+    if (timeline) timeline.setPointerCapture(e.pointerId)
+    videoRef.current?.pause()
+    trimDragRef.current = { startX: e.clientX, origStart: currentTrimRef.current.start, origDuration: currentTrimRef.current.duration, action }
   }
 
   function handleTrimPointerMove(e: React.PointerEvent<HTMLDivElement>) {
@@ -335,19 +343,38 @@ export function CropEditor({ file, onCropChange, onTrimChange, initialCrop, init
     if (!timeline) return
     const rect = timeline.getBoundingClientRect()
     const dTime = ((e.clientX - trimDragRef.current.startX) / rect.width) * videoDuration
-    const dur = currentTrimRef.current.duration
-    const newStart = Math.max(0, Math.min(videoDuration - dur, trimDragRef.current.origStart + dTime))
-    currentTrimRef.current = { start: newStart, duration: dur }
-    setTrimStart(newStart)
-    if (videoRef.current) videoRef.current.currentTime = newStart
-    if (onTrimChange) onTrimChange(newStart, dur)
+    const { origStart, origDuration, action } = trimDragRef.current
+
+    if (action === 'move') {
+      const newStart = Math.max(0, Math.min(videoDuration - origDuration, origStart + dTime))
+      currentTrimRef.current = { start: newStart, duration: origDuration }
+      setTrimStart(newStart)
+      if (videoRef.current) videoRef.current.currentTime = newStart
+      if (onTrimChange) onTrimChange(newStart, origDuration)
+    } else if (action === 'left') {
+      const endTime = origStart + origDuration
+      const newStart = Math.max(0, Math.min(endTime - 0.1, origStart + dTime))
+      const newDur = endTime - newStart
+      currentTrimRef.current = { start: newStart, duration: newDur }
+      setTrimStart(newStart)
+      setTrimDuration(newDur)
+      if (videoRef.current) videoRef.current.currentTime = newStart
+      if (onTrimChange) onTrimChange(newStart, newDur)
+    } else {
+      const newDur = Math.max(0.1, Math.min(videoDuration - origStart, origDuration + dTime))
+      currentTrimRef.current = { start: origStart, duration: newDur }
+      setTrimDuration(newDur)
+      if (onTrimChange) onTrimChange(origStart, newDur)
+    }
   }
 
   function handleTrimPointerUp() {
     if (!trimDragRef.current) return
     trimDragRef.current = null
-    if (videoRef.current) {
-      void videoRef.current.play()
+    const v = videoRef.current
+    if (v) {
+      v.currentTime = currentTrimRef.current.start
+      void v.play()
     }
   }
 
@@ -461,7 +488,20 @@ export function CropEditor({ file, onCropChange, onTrimChange, initialCrop, init
                 width: `${(trimDuration / videoDuration) * 100}%`,
               }}
               onPointerDown={handleTrimBoxPointerDown}
-            />
+            >
+              <div
+                className="absolute inset-y-0 left-0 w-3 cursor-ew-resize flex items-center justify-center bg-teal-400"
+                onPointerDown={e => handleTrimHandlePointerDown(e, 'left')}
+              >
+                <div className="w-0.5 h-4 bg-white/70 rounded-full" />
+              </div>
+              <div
+                className="absolute inset-y-0 right-0 w-3 cursor-ew-resize flex items-center justify-center bg-teal-400"
+                onPointerDown={e => handleTrimHandlePointerDown(e, 'right')}
+              >
+                <div className="w-0.5 h-4 bg-white/70 rounded-full" />
+              </div>
+            </div>
 
             <div
               className="absolute inset-y-0 w-0.5 bg-white/80 pointer-events-none z-10"
