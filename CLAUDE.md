@@ -107,70 +107,32 @@ Rendered below the `CropEditor` in the `edit` step:
 
 ### Transcoding (`src/lib/transcode.ts`)
 
-No Telegram size constraints → single-pass encode, no retry loop.
+Uses **mediabunny** (replaces webm-muxer + mp4-muxer) for both demuxing the raw recording and muxing the output. Encoding is fully decoupled from real-time playback — no `<video>` element, no `requestAnimationFrame` loop.
 
 #### Output dimensions
 
 Preserve the crop region at full source resolution. Round width and height to even numbers. No max-resolution cap.
 
 ```ts
-function outputDims(cropW: number, cropH: number): { outW: number; outH: number } {
-  return {
-    outW: Math.floor(cropW / 2) * 2,
-    outH: Math.floor(cropH / 2) * 2,
-  }
-}
+outW = Math.floor(cropW / 2) * 2
+outH = Math.floor(cropH / 2) * 2
 ```
 
-#### Video encoding
+#### Pipeline
 
-Both WebM and MP4 paths share a common `encodeFrames()` helper:
+1. Open the recording blob with `new Input({ source: new BlobSource(file), formats: ALL_FORMATS })`
+2. Get the primary video track (and audio track if audio is enabled)
+3. Create `Output` with `WebMOutputFormat` or `Mp4OutputFormat` and a `BufferTarget`
+4. Add a `CanvasSource(canvas, { codec: 'vp9', bitrate })` video track — canvas dimensions set outW×outH
+5. Add an `AudioBufferSource({ codec: 'opus', bitrate: 128_000 })` audio track (if audio)
+6. Call `output.start()`
+7. **Video**: build target-fps timestamps over `[trimStart, trimEnd)` → `CanvasSink.canvasesAtTimestamps()` decodes source frames faster than real-time → `ctx.drawImage(wrapped.canvas, crop.x, crop.y, outW, outH, 0, 0, outW, outH)` crops → `videoSource.add(outFrameIdx/fps, 1/fps)` encodes to VP9
+8. **Audio**: `AudioBufferSink.buffers(trimStart, trimEnd)` decodes Opus → `audioSource.add(wrapped.buffer)` re-encodes
+9. `output.finalize()` → `new Blob([target.buffer!], { type: mimeType })`
 
-```ts
-async function encodeFrames(
-  video: HTMLVideoElement,
-  canvas: HTMLCanvasElement,
-  ctx: CanvasRenderingContext2D,
-  crop: CropParams,
-  outW: number, outH: number,
-  trimStart: number, trimDuration: number,
-  fps: number, bitrate: number,
-  muxer: WebmMuxer | Mp4Muxer,
-  encoder: VideoEncoder,
-): Promise<void>
-```
+Both formats output VP9 video + Opus audio. The VP9 decoderConfig injection workaround from the old mp4-muxer path is no longer needed — mediabunny handles it.
 
-Frame capture loop uses `requestAnimationFrame`. **Backpressure**: after each `encode()` call, if `videoEncoder.encodeQueueSize > 5` the video is paused and a `dequeue` event listener resumes it when `encodeQueueSize <= 2`. This caps the number of large raw `VideoFrame` objects held in memory at once (~5 frames × frame size).
-
-**WebM path:**
-- Video codec: `vp09.00.41.08` (VP9)
-- Muxer: `webm-muxer` `ArrayBufferTarget`
-- Audio codec: `opus` (if audio enabled) — muxer audio codec `A_OPUS`
-- Output MIME: `video/webm`
-
-**MP4 path:**
-- Video codec: `vp09.00.41.08` (VP9) — same encoder as WebM path
-- Muxer: `mp4-muxer` `ArrayBufferTarget` with `codec: 'vp09'`
-- Audio codec: `opus` (if audio enabled) — muxer audio codec `opus`
-- Output MIME: `video/mp4`
-- VP9-in-MP4 chosen over H.264 because Firefox's H.264 encoder (OpenH264) outputs Annex B bitstream without `decoderConfig.description`, which mp4-muxer requires to build the `avcC` box.
-- **VP9 decoderConfig injection**: browsers never emit `meta.decoderConfig` for VP9 (it's self-describing), but mp4-muxer requires `decoderConfig.colorSpace` to build the `vpcC`/`colr` boxes. The first chunk is sent with a synthetic `{ codec: 'vp09.00.41.08', colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } }`.
-
-#### Audio pipeline (when Include Audio is on)
-
-The raw recording blob already contains a WebM audio/video stream. Audio is re-encoded alongside video using the Web Audio API + `AudioEncoder`:
-
-1. Create an `AudioContext`.
-2. `createMediaElementSource(videoElement)` — tap the hidden playback `<video>`.
-3. Connect to an `AudioWorkletNode` (or `ScriptProcessorNode` as fallback) that forwards raw PCM samples to an `AudioEncoder` instance.
-4. `AudioEncoder` config:
-   - Both WebM and MP4: `{ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 }`
-5. Encoded audio chunks → `muxer.addAudioChunk(chunk, meta)`.
-6. Audio and video encode concurrently during the frame loop.
-
-If the source blob has no audio track (user denied system audio) the toggle is hidden and audio encoding is skipped regardless.
-
-Requires Chrome 94+ / Edge 94+ (WebCodecs). Show an inline error if `typeof VideoEncoder === 'undefined'`.
+Requires Chrome 94+ / Firefox 130+ (WebCodecs). Show an inline error if `typeof VideoEncoder === 'undefined'`.
 
 #### Save
 
@@ -206,7 +168,7 @@ src/
     AboutTab.tsx
     ui/                           # shadcn/ui primitives (button, tabs, separator, …)
   lib/
-    transcode.ts                  # encodeFrames(), transcodeVideo() for both WebM and MP4
+    transcode.ts                  # transcodeVideo() — mediabunny decode + VP9/Opus encode for WebM and MP4
     utils.ts
   types.ts                        # CropParams, OutputFormat ('webm'|'mp4'), Quality ('low'|'medium'|'high')
 ```
@@ -217,9 +179,8 @@ src/
 - **No recording duration limit** — memory may eventually be exhausted on very long recordings. An explicit limit will be added once a reasonable threshold is determined through testing.
 - **Re-encode always** — the crop/trim step always re-encodes; there is no passthrough fast path.
 - **WebCodecs required** — Chrome 94+ / Firefox 130+. Show a clear inline error if `typeof VideoEncoder === 'undefined'`.
-- **H.264 / Firefox** — Firefox's H.264 VideoEncoder (OpenH264) outputs Annex B bitstream without `decoderConfig.description`. mp4-muxer requires `decoderConfig` to build the `avcC` box, so H.264 MP4 fails in Firefox. Evaluated mp4box.js as well — same fundamental problem. **Decision: use VP9 codec for the MP4 path.** VP9 works in both Chrome and Firefox (proven by the WebM path) and mp4-muxer supports `codec: 'vp09'`.
-- **MP4 muxer** — using `mp4-muxer` with `codec: 'vp09'`. `mp4box` is installed but not used. mp4-muxer is deprecated upstream (successor: Mediabunny) but still functional.
-- **Audio encoding complexity** — using the Web Audio API tap (`createMediaElementSource`) approach. Simpler than demuxing the raw WebM. Known risk: audio/video drift if the playback position is not perfectly in sync. Will switch to WebM demux + `AudioDecoder` approach only if drift is noticeable after testing. If `AudioWorklet` registration fails, fall back to `ScriptProcessorNode` with a deprecation note in console.
-- **Encoding memory usage** — `ArrayBufferTarget` accumulates all encoded output in RAM. Peak = encoder queue (~5 frames × frame size, capped by backpressure) + full encoded file size. For 3-min 1080p medium: ~200 MB total. For 3-min 4K high: ~1.5 GB — unavoidable without streaming.
-- **Future: streaming to disk** — File System Access API (`showSaveFilePicker()` → `FileSystemWritableFileStreamTarget` for webm-muxer) would eliminate the muxer's in-memory buffer. Not yet implemented; UX tradeoff is save dialog before encoding rather than after. Both Chrome and Firefox (136+) support File System Access API. Deferred — implement if memory usage proves problematic for long/4K recordings.
+- **VP9 for both formats** — H.264 was rejected because Firefox's OpenH264 encoder outputs Annex B without `decoderConfig.description`. VP9 works in Chrome and Firefox for both WebM and MP4 via mediabunny.
+- **mediabunny** — single package handling demux (recording blob → decoded frames) + mux (VP9/Opus → WebM or MP4). Replaces webm-muxer and mp4-muxer. Encoding runs faster than real-time using `CanvasSink.canvasesAtTimestamps()` + `CanvasSource`; audio via `AudioBufferSink` + `AudioBufferSource`. No Web Audio API tap, no ScriptProcessorNode, no rAF loop.
+- **Encoding memory usage** — `BufferTarget` accumulates all encoded output in RAM. For 3-min 1080p medium: ~50–100 MB typical. Streaming to disk via File System Access API deferred — implement if memory proves problematic for long/4K recordings.
+- **Future: streaming to disk** — mediabunny supports a `StreamTarget` that could write chunks as they're encoded. UX tradeoff: save dialog before encoding rather than after. Deferred.
 - **Trim defaults** — `CropEditor.handleVideoLoad` initialises trim duration with `initialTrim?.duration || v.duration` (uses `||` not `??`) so that RecordTab's initial `trimDuration = 0` correctly falls back to the full video duration. Minimum trim length is 0.1 s, enforced in `handleDurationInput` and the numeric input's `min` attribute.
