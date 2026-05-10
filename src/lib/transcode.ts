@@ -156,12 +156,22 @@ async function encodeFrames(
 
   await new Promise<void>((resolve, reject) => {
     let rafId: number
+    let backpressured = false
+
+    // Resume encoding after the encoder queue drains below the low watermark.
+    function onDequeue() {
+      if (!backpressured || videoEncoder.encodeQueueSize > 2) return
+      backpressured = false
+      video.play().then(() => { rafId = requestAnimationFrame(draw) }).catch(reject)
+    }
+    videoEncoder.addEventListener('dequeue', onDequeue)
 
     function draw() {
       if (encodeError) { cancelAnimationFrame(rafId); reject(encodeError); return }
       if (video.currentTime >= deadline || video.ended) {
         cancelAnimationFrame(rafId)
         video.pause()
+        videoEncoder.removeEventListener('dequeue', onDequeue)
         resolve()
         return
       }
@@ -176,6 +186,14 @@ async function encodeFrames(
         videoEncoder.encode(vf, { keyFrame: frameCount % (fps * 2) === 0 })
         vf.close()
         frameCount++
+
+        // Backpressure: pause video when encoder queue is too deep to cap
+        // the number of large raw VideoFrames held in memory at once.
+        if (videoEncoder.encodeQueueSize > 5) {
+          backpressured = true
+          video.pause()
+          return  // onDequeue will restart the rAF loop
+        }
       }
       rafId = requestAnimationFrame(draw)
     }
