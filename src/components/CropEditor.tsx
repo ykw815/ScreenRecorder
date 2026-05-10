@@ -221,7 +221,7 @@ export function CropEditor({ file, onCropChange, onTrimChange, initialCrop, init
     setMediaSize(ms)
     setVideoDuration(v.duration)
     const start = Math.min(initialTrim?.start ?? 0, v.duration)
-    const dur = Math.min(initialTrim?.duration ?? v.duration, v.duration - start)
+    const dur = Math.min(initialTrim?.duration || v.duration, v.duration - start)
     setTrimStart(start)
     setTrimDuration(dur)
     currentTrimRef.current = { start, duration: dur }
