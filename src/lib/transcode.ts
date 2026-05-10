@@ -145,6 +145,9 @@ async function encodeFrames(
     framerate: fps,
   })
 
+  // Fast-forward playback when there's no audio tap — audio stays in sync at 1×
+  video.playbackRate = audioEncoder ? 1 : 8
+
   // Seek to trim start before playing
   await new Promise<void>(resolve => {
     video.addEventListener('seeked', () => resolve(), { once: true })
