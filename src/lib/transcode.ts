@@ -12,12 +12,12 @@ function toError(e: unknown): Error {
 
 // Base bitrate in bits/s estimated from pixel count.
 // Low=1x, Medium=2x, High=4x this base.
-const BASE_BITS_PER_PIXEL = 0.2
+const BASE_BITS_PER_PIXEL = 0.02
 
 export const QUALITY_PRESETS: Record<Quality, { fps: number; bitrateMultiplier: number }> = {
-  low:    { fps: 15, bitrateMultiplier: 1 },
-  medium: { fps: 30, bitrateMultiplier: 2 },
-  high:   { fps: 60, bitrateMultiplier: 4 },
+  low:    { fps: 12, bitrateMultiplier: 1 },
+  medium: { fps: 24, bitrateMultiplier: 4 },
+  high:   { fps: 60, bitrateMultiplier: 16 },
 }
 
 export function computeBitrate(outW: number, outH: number, quality: Quality): number {

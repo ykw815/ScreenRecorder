@@ -86,17 +86,17 @@ Rendered below the `CropEditor` in the `edit` step:
 
    | Preset | FPS | Bitrate multiplier |
    |--------|-----|-------------------|
-   | Low    | 15  | 1×                |
-   | Medium | 30  | 2×                |
-   | High   | 60  | 4×                |
+   | Low    | 12  | 1×                |
+   | Medium | 24  | 4×                |
+   | High   | 60  | 16×               |
 
    Base bitrate (bits/s) is estimated from the crop dimensions:
 
    ```ts
-   const BASE_BITS_PER_PIXEL = 2        // empirically chosen
+   const BASE_BITS_PER_PIXEL = 0.02     // empirically chosen (aggressive)
    const baseBitrate = outW * outH * BASE_BITS_PER_PIXEL
-   // e.g. 1080p: 1920×1080×2 ≈ 4.1 Mbps base
-   // Low=4.1 Mbps, Medium=8.3 Mbps, High=16.6 Mbps
+   // e.g. 1080p: 1920×1080×0.02 ≈ 41 kbps base
+   // Low≈41 kbps @12fps, Medium≈166 kbps @24fps, High≈664 kbps @60fps
    ```
 
    Final bitrate = `baseBitrate * multiplier`. Both FPS and bitrate are passed to `transcodeVideo()`.
