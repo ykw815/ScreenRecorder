@@ -140,7 +140,7 @@ async function encodeFrames(
 ): Promise<void>
 ```
 
-Frame capture loop uses `requestAnimationFrame` — same pattern as StickerCreator's `encodeFrames`.
+Frame capture loop uses `requestAnimationFrame`. **Backpressure**: after each `encode()` call, if `videoEncoder.encodeQueueSize > 5` the video is paused and a `dequeue` event listener resumes it when `encodeQueueSize <= 2`. This caps the number of large raw `VideoFrame` objects held in memory at once (~5 frames × frame size).
 
 **WebM path:**
 - Video codec: `vp09.00.41.08` (VP9)
@@ -154,6 +154,7 @@ Frame capture loop uses `requestAnimationFrame` — same pattern as StickerCreat
 - Audio codec: `opus` (if audio enabled) — muxer audio codec `opus`
 - Output MIME: `video/mp4`
 - VP9-in-MP4 chosen over H.264 because Firefox's H.264 encoder (OpenH264) outputs Annex B bitstream without `decoderConfig.description`, which mp4-muxer requires to build the `avcC` box.
+- **VP9 decoderConfig injection**: browsers never emit `meta.decoderConfig` for VP9 (it's self-describing), but mp4-muxer requires `decoderConfig.colorSpace` to build the `vpcC`/`colr` boxes. The first chunk is sent with a synthetic `{ codec: 'vp09.00.41.08', colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } }`.
 
 #### Audio pipeline (when Include Audio is on)
 
@@ -217,5 +218,8 @@ src/
 - **Re-encode always** — the crop/trim step always re-encodes; there is no passthrough fast path.
 - **WebCodecs required** — Chrome 94+ / Firefox 130+. Show a clear inline error if `typeof VideoEncoder === 'undefined'`.
 - **H.264 / Firefox** — Firefox's H.264 VideoEncoder (OpenH264) outputs Annex B bitstream without `decoderConfig.description`. mp4-muxer requires `decoderConfig` to build the `avcC` box, so H.264 MP4 fails in Firefox. Evaluated mp4box.js as well — same fundamental problem. **Decision: use VP9 codec for the MP4 path.** VP9 works in both Chrome and Firefox (proven by the WebM path) and mp4-muxer supports `codec: 'vp09'`.
-- **MP4 muxer** — using `mp4-muxer` with `codec: 'vp09'`. `mp4box` is installed but not used.
+- **MP4 muxer** — using `mp4-muxer` with `codec: 'vp09'`. `mp4box` is installed but not used. mp4-muxer is deprecated upstream (successor: Mediabunny) but still functional.
 - **Audio encoding complexity** — using the Web Audio API tap (`createMediaElementSource`) approach. Simpler than demuxing the raw WebM. Known risk: audio/video drift if the playback position is not perfectly in sync. Will switch to WebM demux + `AudioDecoder` approach only if drift is noticeable after testing. If `AudioWorklet` registration fails, fall back to `ScriptProcessorNode` with a deprecation note in console.
+- **Encoding memory usage** — `ArrayBufferTarget` accumulates all encoded output in RAM. Peak = encoder queue (~5 frames × frame size, capped by backpressure) + full encoded file size. For 3-min 1080p medium: ~200 MB total. For 3-min 4K high: ~1.5 GB — unavoidable without streaming.
+- **Future: streaming to disk** — File System Access API (`showSaveFilePicker()` → `FileSystemWritableFileStreamTarget` for webm-muxer) would eliminate the muxer's in-memory buffer. Not yet implemented; UX tradeoff is save dialog before encoding rather than after. Both Chrome and Firefox (136+) support File System Access API. Deferred — implement if memory usage proves problematic for long/4K recordings.
+- **Trim defaults** — `CropEditor.handleVideoLoad` initialises trim duration with `initialTrim?.duration || v.duration` (uses `||` not `??`) so that RecordTab's initial `trimDuration = 0` correctly falls back to the full video duration. Minimum trim length is 0.1 s, enforced in `handleDurationInput` and the numeric input's `min` attribute.
