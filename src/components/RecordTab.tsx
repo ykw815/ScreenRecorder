@@ -12,6 +12,7 @@ import {
 type Step = 'capture' | 'recording' | 'edit' | 'processing' | 'save'
 
 const supportsScreenCapture = typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+const isFirefox = navigator.userAgent.includes('Firefox')
 
 export function RecordTab() {
   const recorderRef = useRef<MediaRecorder | null>(null)
@@ -168,6 +169,12 @@ export function RecordTab() {
         {error && (
           <p className="flex items-center gap-2 text-sm text-destructive">
             <AlertCircle className="h-4 w-4" />{error}
+          </p>
+        )}
+        {isFirefox && (
+          <p className="text-xs text-muted-foreground text-center">
+            For faster encoding and smaller files, Chrome is recommended.
+            Firefox works too.
           </p>
         )}
       </div>
