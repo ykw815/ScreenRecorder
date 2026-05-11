@@ -73,6 +73,8 @@ export function RecordTab() {
         const blob = new Blob(chunksRef.current, { type: 'video/webm' })
         setSourceBlob(blob)
         setCropParams(null)
+        setTrimStart(0)
+        setTrimDuration(0)
         setStep('edit')
       }
 
