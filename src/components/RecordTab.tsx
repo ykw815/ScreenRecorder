@@ -24,6 +24,7 @@ export function RecordTab() {
   const [hasAudioTrack, setHasAudioTrack] = useState(false)
   const [recordingSeconds, setRecordingSeconds] = useState(0)
 
+  const [encodeProgress, setEncodeProgress] = useState(0)
   const [cropParams, setCropParams] = useState<CropParams | null>(null)
   const [trimStart, setTrimStart] = useState(0)
   const [trimDuration, setTrimDuration] = useState(0)
@@ -102,6 +103,7 @@ export function RecordTab() {
   async function handleEncode() {
     if (!sourceBlob || !cropParams) return
     setError('')
+    setEncodeProgress(0)
     setStep('processing')
     try {
       const blob = await transcodeVideo(
@@ -112,6 +114,7 @@ export function RecordTab() {
         quality,
         format,
         includeAudio && hasAudioTrack,
+        setEncodeProgress,
       )
       setResultBlob(blob)
       setStep('save')
@@ -288,7 +291,13 @@ export function RecordTab() {
     return (
       <div className="flex flex-col items-center gap-4 py-16">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <p className="text-sm text-muted-foreground">Encoding…</p>
+        <p className="text-sm text-muted-foreground">Encoding… {encodeProgress}%</p>
+        <div className="w-full max-w-xs h-1.5 rounded-full bg-muted overflow-hidden">
+          <div
+            className="h-full bg-primary rounded-full transition-all duration-150"
+            style={{ width: `${encodeProgress}%` }}
+          />
+        </div>
       </div>
     )
   }
