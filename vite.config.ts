@@ -7,6 +7,8 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
+      // Point to the pre-built ESM bundle to avoid Vite wrapping the CJS bundle
+      'mediabunny': path.resolve(__dirname, 'node_modules/mediabunny/dist/bundles/mediabunny.mjs'),
       '@': path.resolve(__dirname, './src'),
     },
   },
