@@ -21,7 +21,7 @@ const QUALITY_PRESETS: Record<Quality, { fps: number; bitrateMultiplier: number 
 
 function computeBitrate(outW: number, outH: number, quality: Quality): number {
   const { bitrateMultiplier } = QUALITY_PRESETS[quality]
-  return outW * outH * BASE_BITS_PER_PIXEL * bitrateMultiplier
+  return Math.max(1, Math.round(outW * outH * BASE_BITS_PER_PIXEL * bitrateMultiplier))
 }
 
 export async function transcodeVideo(
