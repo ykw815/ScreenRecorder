@@ -404,7 +404,7 @@ export function CropEditor({ file, onCropChange, onTrimChange, initialCrop, init
       <div
         ref={containerRef}
         tabIndex={0}
-        className="relative w-full aspect-square bg-black overflow-hidden rounded-lg select-none focus:outline-none"
+        className="relative w-full aspect-video bg-black overflow-hidden rounded-lg select-none focus:outline-none"
         style={{ cursor }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -536,9 +536,6 @@ export function CropEditor({ file, onCropChange, onTrimChange, initialCrop, init
               />
               s
             </label>
-            <span className="text-xs text-muted-foreground tabular-nums ml-auto">
-              {trimDuration.toFixed(1)}s
-            </span>
           </div>
         </div>
       )}

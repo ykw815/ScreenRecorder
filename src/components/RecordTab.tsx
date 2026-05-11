@@ -18,6 +18,7 @@ export function RecordTab() {
   const recorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
   const [step, setStep] = useState<Step>('capture')
   const [sourceBlob, setSourceBlob] = useState<Blob | null>(null)
@@ -105,6 +106,8 @@ export function RecordTab() {
     setError('')
     setEncodeProgress(0)
     setStep('processing')
+    const ac = new AbortController()
+    abortRef.current = ac
     try {
       const blob = await transcodeVideo(
         sourceBlob,
@@ -115,24 +118,29 @@ export function RecordTab() {
         format,
         includeAudio && hasAudioTrack,
         setEncodeProgress,
+        ac.signal,
       )
       setResultBlob(blob)
       setStep('save')
     } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') {
+        setStep('edit')
+        return
+      }
       setError(e instanceof Error ? e.message : String(e))
       setStep('edit')
+    } finally {
+      abortRef.current = null
     }
   }
 
   function handleSave() {
-    if (!resultBlob) return
+    if (!resultUrl) return
     const ext = format === 'mp4' ? 'mp4' : 'webm'
-    const url = URL.createObjectURL(resultBlob)
     const a = document.createElement('a')
-    a.href = url
+    a.href = resultUrl
     a.download = `recording.${ext}`
     a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 10_000)
   }
 
   function reset() {
@@ -208,7 +216,7 @@ export function RecordTab() {
       <div className="space-y-4">
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="sm" onClick={reset}>
-            <ArrowLeft className="h-4 w-4 mr-1" />New recording
+            <ArrowLeft className="h-4 w-4 mr-1" />Record again
           </Button>
         </div>
 
@@ -291,13 +299,18 @@ export function RecordTab() {
     return (
       <div className="flex flex-col items-center gap-4 py-16">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <p className="text-sm text-muted-foreground">Encoding… {encodeProgress}%</p>
+        <p className="text-sm text-muted-foreground">
+          {encodeProgress < 90 ? `Encoding… ${encodeProgress}%` : 'Finalizing…'}
+        </p>
         <div className="w-full max-w-xs h-1.5 rounded-full bg-muted overflow-hidden">
           <div
             className="h-full bg-primary rounded-full transition-all duration-150"
             style={{ width: `${encodeProgress}%` }}
           />
         </div>
+        <Button variant="outline" size="sm" onClick={() => abortRef.current?.abort()}>
+          Cancel
+        </Button>
       </div>
     )
   }

@@ -33,6 +33,7 @@ export async function transcodeVideo(
   format: OutputFormat,
   includeAudio: boolean,
   onProgress?: (pct: number) => void,
+  signal?: AbortSignal,
 ): Promise<Blob> {
   if (typeof VideoEncoder === 'undefined') {
     throw new Error('Video encoding requires WebCodecs support (Chrome 94+ or Edge 94+).')
@@ -91,7 +92,8 @@ export async function transcodeVideo(
       ctx.drawImage(wrapped.canvas, crop.x, crop.y, outW, outH, 0, 0, outW, outH)
       await videoSource.add(outFrameIdx / fps, 1 / fps)
       outFrameIdx++
-      onProgress?.(Math.round((outFrameIdx / frameCount) * 100))
+      onProgress?.(Math.round((outFrameIdx / frameCount) * 90))
+      if (signal?.aborted) throw new DOMException('Encoding cancelled', 'AbortError')
     }
 
     // Decode audio over the trim range and re-encode as Opus
@@ -103,6 +105,7 @@ export async function transcodeVideo(
     }
 
     await output.finalize()
+    onProgress?.(100)
 
     const mimeType = format === 'webm' ? 'video/webm' : 'video/mp4'
     return new Blob([target.buffer!], { type: mimeType })

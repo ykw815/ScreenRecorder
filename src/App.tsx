@@ -6,7 +6,7 @@ import { Video, Info } from 'lucide-react'
 export default function App() {
   return (
     <div className="min-h-screen bg-background">
-      <div className="mx-auto w-full max-w-2xl px-4 py-6">
+      <div className="mx-auto w-full max-w-4xl px-4 py-6">
         <Tabs defaultValue="record">
           <TabsList className="grid w-full grid-cols-2 mb-6">
             <TabsTrigger value="record" className="flex items-center gap-1.5 text-xs sm:text-sm">
