@@ -26,7 +26,7 @@ export function AboutTab() {
       <div className="space-y-1.5 text-sm">
         <p className="font-medium">Requirements</p>
         <p className="text-muted-foreground">
-          Chrome 94+ or Edge 94+ (WebCodecs API required for encoding).
+          Chrome 94+, Edge 94+, or Firefox 130+ (WebCodecs API required for encoding).
         </p>
       </div>
 

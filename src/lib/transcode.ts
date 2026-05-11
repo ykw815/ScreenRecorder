@@ -13,13 +13,13 @@ function roundToEven(n: number): number {
 // Low=1x, Medium=4x, High=16x this base.
 const BASE_BITS_PER_PIXEL = 0.02
 
-export const QUALITY_PRESETS: Record<Quality, { fps: number; bitrateMultiplier: number }> = {
+const QUALITY_PRESETS: Record<Quality, { fps: number; bitrateMultiplier: number }> = {
   low:    { fps: 12, bitrateMultiplier: 1 },
   medium: { fps: 24, bitrateMultiplier: 4 },
   high:   { fps: 60, bitrateMultiplier: 16 },
 }
 
-export function computeBitrate(outW: number, outH: number, quality: Quality): number {
+function computeBitrate(outW: number, outH: number, quality: Quality): number {
   const { bitrateMultiplier } = QUALITY_PRESETS[quality]
   return outW * outH * BASE_BITS_PER_PIXEL * bitrateMultiplier
 }

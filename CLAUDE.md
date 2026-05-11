@@ -4,15 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 > **Maintenance rule:** Whenever behaviour, logic, or architecture changes, update this file before closing the session.
 
-## Task Tracking
-
-All implementation tasks are tracked in `TASK.md` with checkboxes. Mark each task `[x]` as soon as it is completed — do not batch updates.
-
 ## Project
 
 **Screen Recorder** is a 100% client-side SPA for capturing the screen, then cropping, trimming, and saving the recording as WebM or MP4. No files are sent to any server — all processing happens in the browser.
 
-**Stack:** Vite + React + Tailwind CSS v4 + shadcn/ui (base-nova style, @base-ui/react primitives) + Lucide Icons + webm-muxer + mp4-muxer
+**Stack:** Vite + React + Tailwind CSS v4 + shadcn/ui (base-nova style, @base-ui/react primitives) + Lucide Icons + mediabunny
 
 **Browser targets:** Latest Chrome and latest Firefox. Both must work for all features.
 
@@ -35,9 +31,11 @@ Local git repo on `main` branch. Commit after each meaningful change. Git identi
 
 Tailwind v4 is configured via `postcss.config.js` using `@tailwindcss/postcss` (not the Vite plugin). Theme tokens are mapped in `src/index.css` via `@theme inline { --color-* }`. Do **not** add a `tailwind.config.js`.
 
+Vite is aliased to load mediabunny's pre-built ESM bundle (`mediabunny/dist/bundles/mediabunny.mjs`) instead of the CJS bundle that Vite would otherwise resolve. Do **not** remove this alias — Firefox rejects the CJS build with a MIME-type error.
+
 ## Architecture
 
-The app is a 2-tab UI (shadcn/ui `Tabs`): Record · About. Max width `max-w-2xl`.
+The app is a 2-tab UI (shadcn/ui `Tabs`): Record · About. Max width `max-w-4xl`.
 
 ---
 
@@ -47,11 +45,11 @@ The app is a 2-tab UI (shadcn/ui `Tabs`): Record · About. Max width `max-w-2xl`
 
 | Step | Description |
 |------|-------------|
-| `capture` | Landing UI — screen capture button only (no upload, no drag-and-drop). Button disabled with "Desktop browsers only" if `getDisplayMedia` is unavailable. |
+| `capture` | Landing UI — screen capture button only. Button disabled with "Desktop browsers only" if `getDisplayMedia` is unavailable. Firefox users see a hint recommending Chrome for faster encoding. |
 | `recording` | Live indicator: elapsed timer (MM:SS), pulsing red dot, and a "Stop Recording" button. **No auto-stop** — recording runs until the user stops it manually. |
 | `edit` | `CropEditor` — crop mask + trim filmstrip. **No speed field.** Trim window spans the full recording duration. Below the editor: audio toggle and format/quality selectors. An "Encode" button starts processing. |
-| `processing` | Full-screen spinner ("Encoding…") while `transcodeVideo()` runs. No retry loop. |
-| `save` | Full-width `<video>` preview of the encoded file + file size display. "Save video" button triggers a browser download. "Record again" resets to `capture`. |
+| `processing` | Spinner + progress bar. Video encoding reports 0–90%; "Finalizing…" shows at 90–100% while audio is muxed and the container is written. A **Cancel** button aborts encoding via `AbortSignal` and returns to `edit`. |
+| `save` | Full-width `<video>` preview of the encoded file + file size display. "Save video" triggers a browser download using the existing `resultUrl`. "Record again" resets to `capture`. |
 
 #### Screen capture
 
@@ -66,19 +64,18 @@ navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true }
 
 #### CropEditor (ported from StickerCreator)
 
-Copy `CropEditor.tsx` from StickerCreator with these changes:
+Ported from StickerCreator with these changes applied:
 
-- **Remove** `trimSpeed` / `setTrimSpeed` / `handleSpeedInput` state and the Speed `<input>`. Remove all references to `speed` parameter in `applyTrim` and the `onTrimChange` callback.
-- **Remove** the 3-second trim cap: replace `Math.min(3 * speed, videoDuration - start)` with `videoDuration - start`.
-- `onTrimChange` callback signature becomes `(start: number, duration: number) => void` (no speed).
+- **Removed** `trimSpeed` / `setTrimSpeed` / `handleSpeedInput` state and the Speed `<input>`.
+- **Removed** the 3-second trim cap.
+- `onTrimChange` callback signature: `(start: number, duration: number) => void` (no speed).
+- **Trim handles**: left and right teal handles on the trim bar independently move the start/end. Middle drag moves the whole range. Three `action` values: `'move' | 'left' | 'right'`.
 - Arrow-key nudge, filmstrip (10 frames), draggable trim box, and Start/Length numeric inputs carry over unchanged.
-- The container aspect ratio remains `aspect-square` (square preview area, letterboxed).
+- Container aspect ratio is `aspect-video` (16:9) to match typical screen recording dimensions.
 
 #### Edit step controls (below CropEditor)
 
-Rendered below the `CropEditor` in the `edit` step:
-
-1. **Audio toggle** — labelled "Include audio". Default: **on**. Hidden if the captured stream has no audio track. When off, audio is dropped during transcode.
+1. **Audio toggle** — labelled "Include audio". Default: **on**. Hidden if the captured stream has no audio track.
 
 2. **Format selector** — segmented toggle: `WebM` | `MP4`. Default: `WebM`.
 
@@ -99,7 +96,7 @@ Rendered below the `CropEditor` in the `edit` step:
    // Low≈41 kbps @12fps, Medium≈166 kbps @24fps, High≈664 kbps @60fps
    ```
 
-   Final bitrate = `baseBitrate * multiplier`. Both FPS and bitrate are passed to `transcodeVideo()`.
+   Final bitrate = `baseBitrate * multiplier`.
 
 4. **Encode button** — full-width, advances to `processing`.
 
@@ -107,7 +104,25 @@ Rendered below the `CropEditor` in the `edit` step:
 
 ### Transcoding (`src/lib/transcode.ts`)
 
-Uses **mediabunny** (replaces webm-muxer + mp4-muxer) for both demuxing the raw recording and muxing the output. Encoding is fully decoupled from real-time playback — no `<video>` element, no `requestAnimationFrame` loop.
+Uses **mediabunny** for both demuxing the raw recording and muxing the output. Encoding is fully decoupled from real-time playback — no `<video>` element, no `requestAnimationFrame` loop.
+
+`QUALITY_PRESETS` and `computeBitrate` are module-private (not exported).
+
+#### Signature
+
+```ts
+transcodeVideo(
+  file: Blob,
+  crop: CropParams,
+  trimStart: number,
+  trimDuration: number,
+  quality: Quality,
+  format: OutputFormat,
+  includeAudio: boolean,
+  onProgress?: (pct: number) => void,  // 0–90 video, 100 after finalize
+  signal?: AbortSignal,                // checked after each frame; throws AbortError if aborted
+): Promise<Blob>
+```
 
 #### Output dimensions
 
@@ -126,31 +141,26 @@ outH = Math.floor(cropH / 2) * 2
 4. Add a `CanvasSource(canvas, { codec: 'vp9', bitrate })` video track — canvas dimensions set outW×outH
 5. Add an `AudioBufferSource({ codec: 'opus', bitrate: 128_000 })` audio track (if audio)
 6. Call `output.start()`
-7. **Video**: build target-fps timestamps over `[trimStart, trimEnd)` → `CanvasSink.canvasesAtTimestamps()` decodes source frames faster than real-time → `ctx.drawImage(wrapped.canvas, crop.x, crop.y, outW, outH, 0, 0, outW, outH)` crops → `videoSource.add(outFrameIdx/fps, 1/fps)` encodes to VP9
-8. **Audio**: `AudioBufferSink.buffers(trimStart, trimEnd)` decodes Opus → `audioSource.add(wrapped.buffer)` re-encodes
-9. `output.finalize()` → `new Blob([target.buffer!], { type: mimeType })`
-
-Both formats output VP9 video + Opus audio. The VP9 decoderConfig injection workaround from the old mp4-muxer path is no longer needed — mediabunny handles it.
-
-Requires Chrome 94+ / Firefox 130+ (WebCodecs). Show an inline error if `typeof VideoEncoder === 'undefined'`.
+7. **Video**: build target-fps timestamps over `[trimStart, trimEnd)` → `CanvasSink.canvasesAtTimestamps()` decodes faster than real-time → `ctx.drawImage` crops → `videoSource.add(outFrameIdx/fps, 1/fps)` encodes to VP9. Progress: `Math.round((outFrameIdx / frameCount) * 90)`. Checks `signal.aborted` after each frame.
+8. **Audio**: `AudioBufferSink.buffers(trimStart, trimEnd)` decodes → `audioSource.add(wrapped.buffer)` re-encodes as Opus
+9. `output.finalize()` → `onProgress?.(100)` → `new Blob([target.buffer!], { type: mimeType })`
 
 #### Save
 
+`handleSave` in RecordTab reuses the existing `resultUrl` object URL (managed by a `useEffect` tied to `resultBlob`). No second `createObjectURL` call is needed.
+
 ```ts
-const url = URL.createObjectURL(blob)
 const a = document.createElement('a')
-a.href = url
+a.href = resultUrl
 a.download = `recording.${format === 'mp4' ? 'mp4' : 'webm'}`
 a.click()
-// Revoke after a short delay to allow the download to start
-setTimeout(() => URL.revokeObjectURL(url), 10_000)
 ```
 
 ---
 
 ### Tab 2 — About
 
-App name, one-paragraph description ("record your screen, crop, trim, and save as WebM or MP4 — entirely in your browser"), privacy note (nothing leaves the browser), and author credit. Same layout as StickerCreator's `AboutTab`.
+App name, one-paragraph description, how-it-works bullet list, requirements (Chrome 94+ / Edge 94+ / Firefox 130+), and privacy note.
 
 ---
 
@@ -164,7 +174,7 @@ src/
   vite-env.d.ts
   components/
     RecordTab.tsx                 # step machine: capture → recording → edit → processing → save
-    CropEditor.tsx                # ported from StickerCreator (speed removed, trim cap removed)
+    CropEditor.tsx                # ported from StickerCreator (speed removed, trim cap removed, aspect-video)
     AboutTab.tsx
     ui/                           # shadcn/ui primitives (button, tabs, separator, …)
   lib/
@@ -175,12 +185,12 @@ src/
 
 ## Known Constraints / Design Decisions
 
-- **Browser targets** — latest Chrome and latest Firefox. Both must fully work. Firefox 130+ ships WebCodecs (`VideoEncoder`, `AudioEncoder`).
-- **No recording duration limit** — memory may eventually be exhausted on very long recordings. An explicit limit will be added once a reasonable threshold is determined through testing.
-- **Re-encode always** — the crop/trim step always re-encodes; there is no passthrough fast path.
-- **WebCodecs required** — Chrome 94+ / Firefox 130+. Show a clear inline error if `typeof VideoEncoder === 'undefined'`.
+- **Browser targets** — latest Chrome and latest Firefox. Both must fully work. Firefox 130+ ships WebCodecs (`VideoEncoder`, `AudioEncoder`). Firefox encoding is slower and produces larger files than Chrome (VP9 encoder difference); an informational hint to use Chrome is shown on the capture screen.
+- **No recording duration limit** — memory may eventually be exhausted on very long recordings. Deferred until a reasonable threshold is established through testing.
+- **Re-encode always** — crop/trim always re-encodes; there is no passthrough fast path.
+- **WebCodecs required** — Chrome 94+ / Firefox 130+. Shows a clear inline error if `typeof VideoEncoder === 'undefined'`.
 - **VP9 for both formats** — H.264 was rejected because Firefox's OpenH264 encoder outputs Annex B without `decoderConfig.description`. VP9 works in Chrome and Firefox for both WebM and MP4 via mediabunny.
-- **mediabunny** — single package handling demux (recording blob → decoded frames) + mux (VP9/Opus → WebM or MP4). Replaces webm-muxer and mp4-muxer. Encoding runs faster than real-time using `CanvasSink.canvasesAtTimestamps()` + `CanvasSource`; audio via `AudioBufferSink` + `AudioBufferSource`. No Web Audio API tap, no ScriptProcessorNode, no rAF loop.
-- **Encoding memory usage** — `BufferTarget` accumulates all encoded output in RAM. For 3-min 1080p medium: ~50–100 MB typical. Streaming to disk via File System Access API deferred — implement if memory proves problematic for long/4K recordings.
-- **Future: streaming to disk** — mediabunny supports a `StreamTarget` that could write chunks as they're encoded. UX tradeoff: save dialog before encoding rather than after. Deferred.
-- **Trim defaults** — `CropEditor.handleVideoLoad` initialises trim duration with `initialTrim?.duration || v.duration` (uses `||` not `??`) so that RecordTab's initial `trimDuration = 0` correctly falls back to the full video duration. Minimum trim length is 0.1 s, enforced in `handleDurationInput` and the numeric input's `min` attribute.
+- **mediabunny** — single package handling demux (recording blob → decoded frames) + mux (VP9/Opus → WebM or MP4). Replaces webm-muxer and mp4-muxer. Vite alias forces ESM bundle to avoid Firefox MIME-type error with the CJS bundle.
+- **Encoding memory usage** — `BufferTarget` accumulates all encoded output in RAM. For 3-min 1080p medium: ~50–100 MB typical. Streaming to disk via File System Access API deferred.
+- **Cancel encoding** — `AbortController` created in `handleEncode`, signal passed to `transcodeVideo`. Checked after each video frame; throws `DOMException('AbortError')`, caught silently in `handleEncode` (returns to `edit` with no error message).
+- **Trim defaults** — `CropEditor.handleVideoLoad` initialises trim duration with `initialTrim?.duration || v.duration` (uses `||` not `??`) so that RecordTab's initial `trimDuration = 0` correctly falls back to the full video duration. Minimum trim length is 0.1 s.
